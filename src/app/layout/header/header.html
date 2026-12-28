@@ -6,9 +6,10 @@
                     <img src="assets/Images/av_logo.png" alt="Astra Vastra Logo">
                 </a>
             </h1>
-            <form class="header__search" role="search">
-                <i class="fa fa-search"></i>
-                <input type="search" placeholder="Search curated items..." />
+            <form class="header__search" role="search" (ngSubmit)="onSearch()">
+                <i class="fa fa-search" (click)="onSearch()" style="cursor: pointer;"></i>
+                <input type="search" name="searchQuery" [(ngModel)]="searchQuery" placeholder="Search curated items..."
+                    autocomplete="off" />
             </form>
             <div class="header__actions">
                 <button class="icon-btn" (click)="themeService.toggleTheme()" aria-label="Toggle theme">

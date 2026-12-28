@@ -1,17 +1,18 @@
 import { CommonModule, isPlatformBrowser, isPlatformServer } from '@angular/common';
 import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, ChangeDetectorRef } from '@angular/core';
 import { Theme } from '../../core/services/theme/theme';
-import { Router, RouterLink, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, RouterModule } from '@angular/router';
 import { Storage } from '../../core/services/storage/storage';
 import { Http } from '../../core/services/api/http';
 import { Toast } from '../../core/services/toast/toast';
 import { Alert } from '../../core/services/alert/alert';
 import { Subscription } from 'rxjs';
+import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule, RouterLink, RouterModule],
+  imports: [CommonModule, RouterLink, RouterModule, FormsModule],
   templateUrl: './header.html',
   styleUrl: './header.scss',
 })
@@ -21,8 +22,10 @@ export class Header implements OnInit, OnDestroy {
   userData: any = null;
   isAuthChecked: boolean = false;
   menuData: any[] = [];
+  searchQuery: string = '';
 
   private profileUpdateSub!: Subscription;
+  private queryParamsSub!: Subscription;
   private authStateSub!: Subscription;
   private platformId = inject(PLATFORM_ID);
   private cdr = inject(ChangeDetectorRef);
@@ -33,20 +36,22 @@ export class Header implements OnInit, OnDestroy {
     private http: Http,
     private router: Router,
     private toast: Toast,
-    private alertService: Alert
+    private alertService: Alert,
+    private route: ActivatedRoute,
   ) { }
 
   ngOnInit() {
-    // 1. FETCH MENU (Runs on both Server & Browser)
-    // On the server, it fetches from the backend and bakes it into the HTML.
-    // On the browser, Angular's built-in TransferCache intercepts it and loads it instantly.
     this.getMenu();
 
-    // 2. AUTHENTICATION & BROWSER-ONLY LOGIC
-    if (isPlatformBrowser(this.platformId)) {
-      this.isAuthChecked = false; // Reset for browser execution
+    this.route.params.subscribe((params) => {
+      if (params['searchQuery']) {
+        this.searchQuery = this.formatSearchFromUrl(params['searchQuery']);
+      }
+    });
 
-      // Fetch token from IndexDB / Storage
+    if (isPlatformBrowser(this.platformId)) {
+      this.isAuthChecked = false;
+
       this.storage.get('accessToken').then(token => {
         setTimeout(() => {
           if (token) {
@@ -59,12 +64,10 @@ export class Header implements OnInit, OnDestroy {
         });
       });
 
-      // Listen for profile updates (Edit Profile)
       this.profileUpdateSub = this.http.profileUpdate$.subscribe(() => {
         this.getUserProfile();
       });
 
-      // Listen for global login/logout events
       this.authStateSub = this.http.authStateChange$.subscribe((isLoggedIn) => {
         if (isLoggedIn) {
           this.getUserProfile();
@@ -75,9 +78,6 @@ export class Header implements OnInit, OnDestroy {
         }
       });
     } else if (isPlatformServer(this.platformId)) {
-      // 3. SERVER-ONLY FALLBACKS
-      // If rendered on the server, we assume the user is a guest to prevent SSR hanging.
-      // The browser will instantly re-evaluate this using the block above upon hydration.
       this.isAuthChecked = true;
     }
   }
@@ -85,6 +85,30 @@ export class Header implements OnInit, OnDestroy {
   ngOnDestroy() {
     if (this.profileUpdateSub) this.profileUpdateSub.unsubscribe();
     if (this.authStateSub) this.authStateSub.unsubscribe();
+    if (this.queryParamsSub) this.queryParamsSub.unsubscribe();
+  }
+
+  private formatSearchForUrl(query: string): string {
+    return query
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  }
+
+  private formatSearchFromUrl(slug: string): string {
+    return slug ? decodeURIComponent(slug).replace(/-/g, ' ').trim() : '';
+  }
+
+  onSearch() {
+    const urlSlug = this.formatSearchForUrl(this.searchQuery);
+    if (!urlSlug) return;
+    this.clearMenu();
+    if (isPlatformBrowser(this.platformId)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    this.router.navigate(['/search', urlSlug]);
   }
 
   getMenu() {

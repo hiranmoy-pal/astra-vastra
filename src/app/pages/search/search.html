@@ -1,10 +1,11 @@
 <app-header></app-header>
 <main class="product-list-page">
-
-    <app-common-product-list-layout title="Women's Collections" [totalCount]="1248" [categories]="categories"
-        [brands]="brands" [colors]="colors" [sizes]="sizes" [products]="products" [ratings]="ratings"
-        [discounts]="discounts" [genders]="genders" (filterChange)="fetchFilteredProducts()">
+    <app-common-product-list-layout [title]="searchTitle" [breadcrumbs]="breadcrumbs" [totalCount]="totalCount"
+        [categories]="categories" [brands]="brands" [colors]="colors" [sizes]="sizes" [products]="products"
+        [ratings]="ratings" [discounts]="discounts" [genders]="genders" [isLoading]="isLoading"
+        [isFetchingMore]="isFetchingMore" [hasMoreData]="hasMoreData" [(minPrice)]="minPrice" [(maxPrice)]="maxPrice"
+        [(selectedDiscount)]="selectedDiscount" [activeFilters]="activeFilters" (filterChange)="fetchFilteredProducts()"
+        (sortChange)="onSortChanged($event)" (scrolledToBottom)="onScroll()" (removeFilter)="onRemoveFilter($event)"
+        (clearFilters)="clearAllFilters()">
     </app-common-product-list-layout>
-
 </main>
-<app-footer></app-footer>

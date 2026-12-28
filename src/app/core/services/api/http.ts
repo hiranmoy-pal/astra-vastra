@@ -1,4 +1,4 @@
-import { HttpClient, HttpContext, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { SKIP_AUTH } from '../../interceptors/auth/auth-interceptor';
 import { catchError, Observable, shareReplay, Subject, timer } from 'rxjs';
@@ -132,6 +132,18 @@ export class Http {
 
     return this.http.post(
       this.baseUrl + '/api/products/filter/categoryid/' + catId + '/limit/' + limit + '/offset/' + offset,
+      payload,
+      options
+    );
+  }
+
+  searchProducts(searchQuery: any, payload: any, limit: number, offset: number, isLoggedIn: boolean = false) {
+    const options = isLoggedIn
+      ? {}
+      : { context: new HttpContext().set(SKIP_AUTH, true) };
+
+    return this.http.post(
+      this.baseUrl + '/api/products/search/' + searchQuery + '/limit/' + limit + '/offset/' + offset,
       payload,
       options
     );
