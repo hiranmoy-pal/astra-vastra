@@ -10,6 +10,10 @@ export const serverRoutes: ServerRoute[] = [
     renderMode: RenderMode.Server
   },
   {
+    path: 'search/:searchQuery',
+    renderMode: RenderMode.Server
+  },
+  {
     path: ':slug',
     renderMode: RenderMode.Server
   },
