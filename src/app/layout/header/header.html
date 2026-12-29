@@ -6,11 +6,71 @@
                     <img src="assets/Images/av_logo.png" alt="Astra Vastra Logo">
                 </a>
             </h1>
-            <form class="header__search" role="search" (ngSubmit)="onSearch()">
-                <i class="fa fa-search" (click)="onSearch()" style="cursor: pointer;"></i>
-                <input type="search" name="searchQuery" [(ngModel)]="searchQuery" placeholder="Search curated items..."
-                    autocomplete="off" />
-            </form>
+
+            <!-- Header Search -->
+            <div class="header__search-wrapper" #searchWrapper>
+                <form class="header__search" [class.has-dropdown]="showSuggestions && suggestions.length > 0"
+                    role="search" (ngSubmit)="onSearch()">
+                    <i class="fa fa-search search-icon" (click)="onSearch()" style="cursor: pointer;"></i>
+                    <input type="text" name="searchQuery" [(ngModel)]="searchQuery"
+                        (ngModelChange)="onSearchInput($event)" (focus)="onSearchFocus()"
+                        (keydown)="onSearchKeydown($event)" placeholder="Search curated items..." autocomplete="off" />
+                    @if (isSearchingSuggestions) {
+                    <span class="search-spinner" aria-hidden="true"></span>
+                    } @else if (searchQuery) {
+                    <button type="button" class="clear-search-btn" (click)="clearSearchInput()"
+                        aria-label="Clear search">
+                        <i class="fa fa-times"></i>
+                    </button>
+                    }
+                </form>
+
+                <!-- Gen-Z Autocomplete Dropdown -->
+                @if (showSuggestions && suggestions.length > 0) {
+                <div class="search-autocomplete" role="listbox">
+                    @if (suggestionGroupTitle) {
+                    <div class="autocomplete-header">
+                        <span class="pulse-dot"></span>
+                        <span class="group-title">{{ suggestionGroupTitle }}</span>
+                        <span class="count-pill">{{ suggestions.length }}</span>
+                    </div>
+                    }
+
+                    <ul class="autocomplete-list">
+                        @for (item of suggestions; track $index) {
+                        <li class="autocomplete-item" [class.active]="activeSuggestionIndex === $index"
+                            [style.animation-delay]="($index * 35) + 'ms'" (mouseenter)="activeSuggestionIndex = $index"
+                            (mousedown)="selectSuggestion(item, $event)" role="option">
+                            <div class="item-left">
+                                <span class="item-icon">
+                                    <i class="fa fa-search"></i>
+                                </span>
+                                <div class="item-text">
+                                    <span class="item-label">{{ item.label }}</span>
+                                    <div class="item-tags">
+                                        @if (item.gender) {
+                                        <span class="meta-tag">{{ item.gender }}</span>
+                                        }
+                                        @if (item.brand) {
+                                        <span class="meta-tag">{{ item.brand }}</span>
+                                        }
+                                        @if (item.colour) {
+                                        <span class="meta-tag">{{ item.colour }}</span>
+                                        }
+                                        @if (item.maxPrice) {
+                                        <span class="meta-tag">Under ₹{{ item.maxPrice }}</span>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                            <i class="fa fa-long-arrow-right item-arrow"></i>
+                        </li>
+                        }
+                    </ul>
+                </div>
+                }
+            </div>
+
             <div class="header__actions">
                 <button class="icon-btn" (click)="themeService.toggleTheme()" aria-label="Toggle theme">
                     <i class="fa" [ngClass]="themeService.theme() === 'dark' ? 'fa-sun-o' : 'fa-moon-o'"></i>

@@ -56,6 +56,9 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   isAuthChecked: boolean = false;
   isLoggedIn: boolean = false;
 
+  selectedSuggestion: any = null;
+  apiSearchQuery: string = '';
+
   private paramsSub!: Subscription;
   private queryParamsSub!: Subscription;
   private authStateSub!: Subscription;
@@ -84,7 +87,15 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnInit(): void {
     this.paramsSub = this.route.params.subscribe((params: any) => {
-      this.searchQuery = this.formatSearchFromUrl(params['searchQuery'] || '');
+      const urlSlugText = this.formatSearchFromUrl(params['searchQuery'] || '');
+
+      // Pick up autocomplete object if user clicked a suggestion
+      const navState = isPlatformBrowser(this.platformId) ? history.state : null;
+      this.selectedSuggestion = navState?.suggestion || null;
+
+      // Use suggestion.query for API if selected, otherwise normal decoded URL text
+      this.apiSearchQuery = this.selectedSuggestion?.query || urlSlugText;
+      this.searchQuery = this.selectedSuggestion?.label || urlSlugText;
       this.isLoading = true;
 
       const queryParams = this.route.snapshot.queryParams;
@@ -108,11 +119,16 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
 
       this.clearLocalFilters();
       if (queryParams['sort']) this.currentSortValue = queryParams['sort'];
-      this.lastQueryParamsString = JSON.stringify(queryParams);
 
+      // Apply maxPrice immediately if present in suggestion
+      if (this.selectedSuggestion?.maxPrice) {
+        this.maxPrice = Number(this.selectedSuggestion.maxPrice);
+      }
+
+      this.lastQueryParamsString = JSON.stringify(queryParams);
       this.scrollToTop();
 
-      if (this.isAuthChecked && this.searchQuery) {
+      if (this.isAuthChecked && this.apiSearchQuery) {
         this.syncFiltersFromUrl(queryParams);
         this.getSearchResults(false);
       }
@@ -233,10 +249,13 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   buildFilterPayload(): any {
     const payload: any = {};
     const queryParams = this.route.snapshot.queryParams;
+    const s = this.selectedSuggestion;
 
     if (this.categories.length > 0) {
       const selectedCategories = this.categories.filter((c: any) => c.selected).map((c: any) => c.id);
       if (selectedCategories.length) payload.categoryIds = selectedCategories;
+    } else if (s?.categoryId) {
+      payload.categoryIds = [s.categoryId];
     } else if (queryParams['categories']) {
       payload.categoryNames = queryParams['categories'].split(',').map((n: string) => this.decodeName(n));
     }
@@ -244,6 +263,8 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.brands.length > 0) {
       const selectedBrands = this.brands.filter((b: any) => b.selected).map((b: any) => b.name);
       if (selectedBrands.length) payload.brands = selectedBrands;
+    } else if (s?.brand) {
+      payload.brands = [s.brand];
     } else if (queryParams['brands']) {
       payload.brands = queryParams['brands'].split(',').map((n: string) => this.decodeName(n));
     }
@@ -251,12 +272,14 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.colors.length > 0) {
       const selectedColors = this.colors.filter((c: any) => c.selected).map((c: any) => c.name);
       if (selectedColors.length) payload.colors = selectedColors;
+    } else if (s?.colour) {
+      payload.colors = [s.colour];
     } else if (queryParams['colors']) {
       payload.colors = queryParams['colors'].split(',').map((n: string) => this.decodeName(n));
     }
 
     if (this.sizes.length > 0) {
-      const selectedSizes = this.sizes.filter((s: any) => s.selected).map((s: any) => s.name);
+      const selectedSizes = this.sizes.filter((sz: any) => sz.selected).map((sz: any) => sz.name);
       if (selectedSizes.length) payload.sizes = selectedSizes;
     } else if (queryParams['sizes']) {
       payload.sizes = queryParams['sizes'].split(',').map((n: string) => this.decodeName(n));
@@ -265,6 +288,8 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.genders.length > 0) {
       const selectedGenders = this.genders.filter((g: any) => g.selected).map((g: any) => g.name);
       if (selectedGenders.length) payload.gender = selectedGenders[0];
+    } else if (s?.gender) {
+      payload.gender = s.gender;
     } else if (queryParams['gender']) {
       payload.gender = this.decodeName(queryParams['gender'].split(',')[0]);
     }
@@ -396,7 +421,7 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     const payload = this.buildFilterPayload();
     this.updateUrlWithFilters(payload);
 
-    this.http.searchProducts(this.searchQuery, payload, this.limit, this.offset, this.isLoggedIn).subscribe({
+    this.http.searchProducts(this.apiSearchQuery, payload, this.limit, this.offset, this.isLoggedIn).subscribe({
       next: (res: any) => {
         this.zone.run(() => {
           this.totalCount = res.metadata?.totalItems || 0;
@@ -472,6 +497,7 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
             }
           }
 
+          this.selectedSuggestion = null;
           this.generateChips();
           this.isLoading = false;
           this.isFetchingMore = false;

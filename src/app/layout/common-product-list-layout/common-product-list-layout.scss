@@ -25,52 +25,45 @@
 }
 
 .collection-header__content {
-    position: relative;
-    max-width: 1420px;
-    margin: 0 auto;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 1.25rem;
-    flex-wrap: wrap;
-    padding: 14px 22px;
+    gap: 1rem 1.5rem;
+    padding: 14px 20px;
     background: var(--surface);
     border: 1.5px solid var(--border);
-    border-radius: 20px;
+    border-radius: 18px;
     box-shadow: var(--shadow-soft);
     transition: border-color 0.3s ease, box-shadow 0.3s ease;
 
     &:hover {
         border-color: var(--outline);
-        box-shadow: var(--shadow-medium);
     }
 }
 
 .header-left {
     display: flex;
-    align-items: center;
-    z-index: 2;
+    flex-direction: column;
+    min-width: 0;
 }
 
-/* Gradient-clipped Editorial Title */
 .collection-title-center {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+    position: static;
+    /* Removes absolute positioning that caused the overlap */
+    transform: none;
     margin: 0;
+    text-align: center;
     font-family: var(--font-headline);
-    font-size: clamp(1rem, 1.5vw, 1.3rem);
+    font-size: clamp(0.95rem, 1.35vw, 1.25rem);
     font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 2px;
-    white-space: nowrap;
-    pointer-events: none;
+    letter-spacing: 0.5px;
+    line-height: 1.25;
+    min-width: 0;
+    overflow-wrap: break-word;
     background: var(--primary);
     -webkit-background-clip: text;
-    background-clip: text;
     -webkit-text-fill-color: transparent;
-    color: var(--primary-solid, #BA284C);
 }
 
 /* Interactive Breadcrumb Pills */
@@ -78,8 +71,8 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.35rem;
-    font-size: 0.82rem;
+    gap: 0.35rem 0.45rem;
+    font-size: 13px;
     font-weight: 600;
     color: var(--text-secondary);
 
@@ -115,9 +108,9 @@
 .collection-meta {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
-    flex-wrap: wrap;
-    z-index: 5;
+    justify-content: flex-end;
+    gap: 0.85rem;
+    flex-shrink: 0;
 }
 
 /* Live Pulsing Product Count Pill */
@@ -1068,6 +1061,22 @@
 .mobile-close-filter,
 .filter-overlay {
     display: none;
+}
+
+@media (max-width: 1100px) {
+    .collection-header__content {
+        grid-template-columns: 1fr;
+        gap: 0.75rem;
+    }
+
+    .collection-title-center {
+        text-align: left;
+    }
+
+    .collection-meta {
+        justify-content: space-between;
+        width: 100%;
+    }
 }
 
 @media (max-width: 1024px) {

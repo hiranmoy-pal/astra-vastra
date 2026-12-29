@@ -1,13 +1,25 @@
 import { CommonModule, isPlatformBrowser, isPlatformServer } from '@angular/common';
-import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, OnDestroy, OnInit, PLATFORM_ID, inject, ChangeDetectorRef, ElementRef, HostListener, ViewChild } from '@angular/core';
 import { Theme } from '../../core/services/theme/theme';
 import { ActivatedRoute, Router, RouterLink, RouterModule } from '@angular/router';
 import { Storage } from '../../core/services/storage/storage';
 import { Http } from '../../core/services/api/http';
 import { Toast } from '../../core/services/toast/toast';
 import { Alert } from '../../core/services/alert/alert';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription, of } from 'rxjs';
+import { catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
 import { FormsModule } from '@angular/forms';
+
+export interface SearchSuggestion {
+  label: string;
+  query: string;
+  type: string;
+  categoryId: number | null;
+  gender: string | null;
+  brand: string | null;
+  colour: string | null;
+  maxPrice: number | null;
+}
 
 @Component({
   selector: 'app-header',
@@ -17,6 +29,8 @@ import { FormsModule } from '@angular/forms';
   styleUrl: './header.scss',
 })
 export class Header implements OnInit, OnDestroy {
+  @ViewChild('searchWrapper') searchWrapper!: ElementRef<HTMLElement>;
+
   menu: string | null = null;
   isProfileOpen: boolean = false;
   userData: any = null;
@@ -24,8 +38,17 @@ export class Header implements OnInit, OnDestroy {
   menuData: any[] = [];
   searchQuery: string = '';
 
+  // Autocomplete state
+  suggestions: SearchSuggestion[] = [];
+  suggestionGroupTitle: string = '';
+  showSuggestions: boolean = false;
+  isSearchingSuggestions: boolean = false;
+  activeSuggestionIndex: number = -1;
+
+  private searchInput$ = new Subject<string>();
+  private searchSub!: Subscription;
   private profileUpdateSub!: Subscription;
-  private queryParamsSub!: Subscription;
+  private paramsSub!: Subscription;
   private authStateSub!: Subscription;
   private platformId = inject(PLATFORM_ID);
   private cdr = inject(ChangeDetectorRef);
@@ -43,10 +66,45 @@ export class Header implements OnInit, OnDestroy {
   ngOnInit() {
     this.getMenu();
 
-    this.route.params.subscribe((params) => {
+    this.paramsSub = this.route.params.subscribe((params) => {
       if (params['searchQuery']) {
         this.searchQuery = this.formatSearchFromUrl(params['searchQuery']);
       }
+    });
+
+    // Autocomplete stream: triggers for every character typed when length > 2
+    this.searchSub = this.searchInput$.pipe(
+      debounceTime(180),
+      distinctUntilChanged(),
+      switchMap((term: string) => {
+        if (term.length <= 2) {
+          this.suggestions = [];
+          this.showSuggestions = false;
+          this.isSearchingSuggestions = false;
+          this.cdr.detectChanges();
+          return of(null);
+        }
+        this.isSearchingSuggestions = true;
+        this.cdr.detectChanges();
+        return this.http.getSearchSuggestions(term).pipe(
+          catchError((err) => {
+            console.error('Autocomplete API failed:', err);
+            return of(null);
+          })
+        );
+      })
+    ).subscribe((res: any) => {
+      this.isSearchingSuggestions = false;
+      if (res?.status && Array.isArray(res.suggestions) && res.suggestions.length > 0) {
+        this.suggestionGroupTitle = res.groupTitle || '';
+        this.suggestions = res.suggestions;
+        this.showSuggestions = true;
+        this.activeSuggestionIndex = -1;
+      } else {
+        this.suggestions = [];
+        this.showSuggestions = false;
+      }
+      this.cdr.detectChanges();
     });
 
     if (isPlatformBrowser(this.platformId)) {
@@ -85,7 +143,57 @@ export class Header implements OnInit, OnDestroy {
   ngOnDestroy() {
     if (this.profileUpdateSub) this.profileUpdateSub.unsubscribe();
     if (this.authStateSub) this.authStateSub.unsubscribe();
-    if (this.queryParamsSub) this.queryParamsSub.unsubscribe();
+    if (this.paramsSub) this.paramsSub.unsubscribe();
+    if (this.searchSub) this.searchSub.unsubscribe();
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent) {
+    if (this.searchWrapper && !this.searchWrapper.nativeElement.contains(event.target as Node)) {
+      this.showSuggestions = false;
+    }
+  }
+
+  onSearchInput(value: string) {
+    const trimmed = (value || '').trim();
+    if (trimmed.length <= 2) {
+      this.suggestions = [];
+      this.showSuggestions = false;
+      this.activeSuggestionIndex = -1;
+    }
+    this.searchInput$.next(trimmed);
+  }
+
+  onSearchFocus() {
+    if (this.searchQuery.trim().length > 2 && this.suggestions.length > 0) {
+      this.showSuggestions = true;
+    }
+  }
+
+  onSearchKeydown(event: KeyboardEvent) {
+    if (!this.showSuggestions || this.suggestions.length === 0) return;
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      this.activeSuggestionIndex = (this.activeSuggestionIndex + 1) % this.suggestions.length;
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      this.activeSuggestionIndex =
+        (this.activeSuggestionIndex - 1 + this.suggestions.length) % this.suggestions.length;
+    } else if (event.key === 'Enter' && this.activeSuggestionIndex >= 0) {
+      event.preventDefault();
+      this.selectSuggestion(this.suggestions[this.activeSuggestionIndex]);
+    } else if (event.key === 'Escape') {
+      this.showSuggestions = false;
+      this.activeSuggestionIndex = -1;
+    }
+  }
+
+  clearSearchInput() {
+    this.searchQuery = '';
+    this.suggestions = [];
+    this.showSuggestions = false;
+    this.activeSuggestionIndex = -1;
   }
 
   private formatSearchForUrl(query: string): string {
@@ -100,15 +208,41 @@ export class Header implements OnInit, OnDestroy {
     return slug ? decodeURIComponent(slug).replace(/-/g, ' ').trim() : '';
   }
 
+  // Normal search (when user does NOT pick autocomplete)
   onSearch() {
     const urlSlug = this.formatSearchForUrl(this.searchQuery);
     if (!urlSlug) return;
+
+    this.showSuggestions = false;
     this.clearMenu();
+
     if (isPlatformBrowser(this.platformId)) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    this.router.navigate(['/search', urlSlug]);
+    this.router.navigate(['/search', urlSlug], {
+      state: { suggestion: null }
+    });
+  }
+
+  // Autocomplete selection
+  selectSuggestion(item: SearchSuggestion, event?: MouseEvent) {
+    if (event) event.preventDefault();
+
+    this.searchQuery = item.label;
+    this.showSuggestions = false;
+    this.activeSuggestionIndex = -1;
+    this.clearMenu();
+
+    if (isPlatformBrowser(this.platformId)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    const urlSlug = this.formatSearchForUrl(item.label);
+
+    this.router.navigate(['/search', urlSlug], {
+      state: { suggestion: item }
+    });
   }
 
   getMenu() {

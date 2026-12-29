@@ -90,6 +90,11 @@ export class Http {
     return this.home1Cache$;
   }
 
+  getSearchSuggestions(query: string) {
+    const encoded = encodeURIComponent(query.trim());
+    return this.http.get(this.baseUrl + "/api/products/search/suggestions/" + encoded + "/limit/10", { context: new HttpContext().set(SKIP_AUTH, true) });
+  }
+
   // ================== PUBLIC & PROTECTED APIs =================== //
 
   getHome2(isLoggedIn: boolean = false): Observable<any> {
