@@ -56,9 +56,6 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   isAuthChecked: boolean = false;
   isLoggedIn: boolean = false;
 
-  selectedSuggestion: any = null;
-  apiSearchQuery: string = '';
-
   private paramsSub!: Subscription;
   private queryParamsSub!: Subscription;
   private authStateSub!: Subscription;
@@ -86,16 +83,9 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    // 1. Always fetch Search Results publicly (Runs on both Server & Browser)
     this.paramsSub = this.route.params.subscribe((params: any) => {
-      const urlSlugText = this.formatSearchFromUrl(params['searchQuery'] || '');
-
-      // Pick up autocomplete object if user clicked a suggestion
-      const navState = isPlatformBrowser(this.platformId) ? history.state : null;
-      this.selectedSuggestion = navState?.suggestion || null;
-
-      // Use suggestion.query for API if selected, otherwise normal decoded URL text
-      this.apiSearchQuery = this.selectedSuggestion?.query || urlSlugText;
-      this.searchQuery = this.selectedSuggestion?.label || urlSlugText;
+      this.searchQuery = this.formatSearchFromUrl(params['searchQuery'] || '');
       this.isLoading = true;
 
       const queryParams = this.route.snapshot.queryParams;
@@ -118,64 +108,61 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
         : 'Search Results';
 
       this.clearLocalFilters();
-      if (queryParams['sort']) this.currentSortValue = queryParams['sort'];
-
-      // Apply maxPrice immediately if present in suggestion
-      if (this.selectedSuggestion?.maxPrice) {
-        this.maxPrice = Number(this.selectedSuggestion.maxPrice);
-      }
-
+      this.syncFiltersFromUrl(queryParams);
       this.lastQueryParamsString = JSON.stringify(queryParams);
       this.scrollToTop();
 
-      if (this.isAuthChecked && this.apiSearchQuery) {
-        this.syncFiltersFromUrl(queryParams);
+      if (this.searchQuery) {
         this.getSearchResults(false);
+      } else {
+        this.isLoading = false;
       }
       this.cdr.detectChanges();
     });
 
+    // 2. Listen to queryParams changes (e.g., selecting another suggestion with the same query, or Back/Forward)
     this.queryParamsSub = this.route.queryParams.subscribe((params) => {
       const currentParamsString = JSON.stringify(params);
 
-      if (this.searchQuery && this.isAuthChecked && this.lastQueryParamsString !== currentParamsString) {
+      if (this.searchQuery && this.lastQueryParamsString !== currentParamsString) {
         this.lastQueryParamsString = currentParamsString;
         this.syncFiltersFromUrl(params);
         this.fetchFilteredProducts();
       }
     });
 
+    // 3. Browser-only: Check auth & sync protected wishlist/cart status
     if (isPlatformBrowser(this.platformId)) {
-      this.checkAuthAndLoadData();
+      this.checkAuthAndLoadStatus();
 
       this.authStateSub = this.http.authStateChange$.subscribe((loggedInStatus) => {
         this.zone.run(() => {
           this.isLoggedIn = loggedInStatus;
-          if (this.searchQuery) {
-            this.fetchFilteredProducts();
+          if (this.isLoggedIn) {
+            if (this.products.length > 0) {
+              this.syncProductStatus(this.products);
+            }
+          } else {
+            this.resetProductStatus();
           }
+          this.cdr.markForCheck();
           this.cdr.detectChanges();
         });
       });
-    } else {
-      // SSR: load immediately without auth
-      this.isAuthChecked = true;
-      if (this.searchQuery) {
-        this.syncFiltersFromUrl(this.route.snapshot.queryParams);
-        this.getSearchResults(false);
-      }
     }
   }
 
-  checkAuthAndLoadData(): void {
+  checkAuthAndLoadStatus(): void {
     this.storage.get('accessToken').then((token) => {
       this.zone.run(() => {
         this.isAuthChecked = true;
         this.isLoggedIn = !!token;
-        if (this.searchQuery) {
-          this.syncFiltersFromUrl(this.route.snapshot.queryParams);
-          this.getSearchResults(false);
+
+        // If search products already arrived (e.g., via SSR TransferCache), sync status now
+        if (this.isLoggedIn && this.products.length > 0) {
+          this.syncProductStatus(this.products);
         }
+        this.cdr.markForCheck();
         this.cdr.detectChanges();
       });
     });
@@ -198,30 +185,30 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     this.selectedDiscount = null;
 
     if (params.categories) {
-      const names = params.categories.split(',').map((n: string) => this.decodeName(n));
-      this.categories.forEach(c => c.selected = names.includes(c.name));
+      const names = params.categories.split(',').map((n: string) => this.decodeName(n).toLowerCase());
+      this.categories.forEach(c => c.selected = names.includes(c.name.toLowerCase()));
     }
     if (params.brands) {
-      const names = params.brands.split(',').map((n: string) => this.decodeName(n));
-      this.brands.forEach(b => b.selected = names.includes(b.name));
+      const names = params.brands.split(',').map((n: string) => this.decodeName(n).toLowerCase());
+      this.brands.forEach(b => b.selected = names.includes(b.name.toLowerCase()));
     }
     if (params.colors) {
-      const names = params.colors.split(',').map((n: string) => this.decodeName(n));
-      this.colors.forEach(c => c.selected = names.includes(c.name));
+      const names = params.colors.split(',').map((n: string) => this.decodeName(n).toLowerCase());
+      this.colors.forEach(c => c.selected = names.includes(c.name.toLowerCase()));
     }
     if (params.sizes) {
-      const names = params.sizes.split(',').map((n: string) => this.decodeName(n));
-      this.sizes.forEach(s => s.selected = names.includes(s.name));
+      const names = params.sizes.split(',').map((n: string) => this.decodeName(n).toLowerCase());
+      this.sizes.forEach(s => s.selected = names.includes(s.name.toLowerCase()));
     }
     if (params.gender) {
-      const genderNames = params.gender.split(',').map((n: string) => this.decodeName(n));
-      this.genders.forEach(g => g.selected = genderNames.includes(g.name));
+      const genderNames = params.gender.split(',').map((n: string) => this.decodeName(n).toLowerCase());
+      this.genders.forEach(g => g.selected = genderNames.includes(g.name.toLowerCase()));
     }
 
     if (params.discount) this.selectedDiscount = Number(params.discount);
     this.minPrice = params.minPrice ? Number(params.minPrice) : 0;
     this.maxPrice = params.maxPrice ? Number(params.maxPrice) : 20000;
-    if (params.sort) this.currentSortValue = params.sort;
+    this.currentSortValue = params.sort || 'recommended';
   }
 
   fetchFilteredProducts(): void {
@@ -249,13 +236,10 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   buildFilterPayload(): any {
     const payload: any = {};
     const queryParams = this.route.snapshot.queryParams;
-    const s = this.selectedSuggestion;
 
     if (this.categories.length > 0) {
       const selectedCategories = this.categories.filter((c: any) => c.selected).map((c: any) => c.id);
       if (selectedCategories.length) payload.categoryIds = selectedCategories;
-    } else if (s?.categoryId) {
-      payload.categoryIds = [s.categoryId];
     } else if (queryParams['categories']) {
       payload.categoryNames = queryParams['categories'].split(',').map((n: string) => this.decodeName(n));
     }
@@ -263,8 +247,6 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.brands.length > 0) {
       const selectedBrands = this.brands.filter((b: any) => b.selected).map((b: any) => b.name);
       if (selectedBrands.length) payload.brands = selectedBrands;
-    } else if (s?.brand) {
-      payload.brands = [s.brand];
     } else if (queryParams['brands']) {
       payload.brands = queryParams['brands'].split(',').map((n: string) => this.decodeName(n));
     }
@@ -272,8 +254,6 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.colors.length > 0) {
       const selectedColors = this.colors.filter((c: any) => c.selected).map((c: any) => c.name);
       if (selectedColors.length) payload.colors = selectedColors;
-    } else if (s?.colour) {
-      payload.colors = [s.colour];
     } else if (queryParams['colors']) {
       payload.colors = queryParams['colors'].split(',').map((n: string) => this.decodeName(n));
     }
@@ -288,8 +268,6 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     if (this.genders.length > 0) {
       const selectedGenders = this.genders.filter((g: any) => g.selected).map((g: any) => g.name);
       if (selectedGenders.length) payload.gender = selectedGenders[0];
-    } else if (s?.gender) {
-      payload.gender = s.gender;
     } else if (queryParams['gender']) {
       payload.gender = this.decodeName(queryParams['gender'].split(',')[0]);
     }
@@ -309,6 +287,8 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
   }
 
   updateUrlWithFilters(payload: any): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+
     const queryParams: any = {};
     const routeParams = this.route.snapshot.queryParams;
 
@@ -421,7 +401,7 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
     const payload = this.buildFilterPayload();
     this.updateUrlWithFilters(payload);
 
-    this.http.searchProducts(this.apiSearchQuery, payload, this.limit, this.offset, this.isLoggedIn).subscribe({
+    this.http.searchProducts(this.searchQuery, payload, this.limit, this.offset).subscribe({
       next: (res: any) => {
         this.zone.run(() => {
           this.totalCount = res.metadata?.totalItems || 0;
@@ -448,7 +428,9 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
             original: p.price,
             price: p.offerPrice,
             discount: p.discount > 0 ? `(${p.discount}% OFF)` : '',
-            size: p.availableSizes ? p.availableSizes.join(', ') : ''
+            size: p.availableSizes ? p.availableSizes.join(', ') : '',
+            isWishlist: false,
+            isCart: false
           }));
 
           this.products = isLoadMore
@@ -458,10 +440,23 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
           this.hasMoreData = (res.data || []).length === this.limit;
 
           if (res.filters) {
-            const mergeStateNoBlink = (localArray: any[], apiArray: any[], matchKey: string) => {
+            const urlParams = this.route.snapshot.queryParams;
+
+            const mergeStateNoBlink = (localArray: any[], apiArray: any[], matchKey: string, urlParamKey?: string) => {
               if (!apiArray) return [];
               if (!localArray || localArray.length === 0) {
-                return apiArray.map((apiItem: any) => ({ ...apiItem, selected: !!apiItem.checked }));
+                const rawUrlVal = urlParamKey ? urlParams[urlParamKey] : null;
+                const urlNames = rawUrlVal
+                  ? rawUrlVal.split(',').map((n: string) => this.decodeName(n).toLowerCase())
+                  : [];
+
+                return apiArray.map((apiItem: any) => {
+                  const matchedFromUrl =
+                    urlNames.length > 0 &&
+                    apiItem.name &&
+                    urlNames.includes(apiItem.name.toLowerCase());
+                  return { ...apiItem, selected: !!apiItem.checked || matchedFromUrl };
+                });
               }
               return apiArray.map((apiItem: any) => {
                 const localItem = localArray.find((l: any) => l[matchKey] === apiItem[matchKey]);
@@ -473,11 +468,11 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
               });
             };
 
-            this.categories = mergeStateNoBlink(this.categories, res.filters.categories, 'id');
-            this.brands = mergeStateNoBlink(this.brands, res.filters.brands, 'name');
-            this.colors = mergeStateNoBlink(this.colors, res.filters.colors, 'name');
-            this.sizes = mergeStateNoBlink(this.sizes, res.filters.sizes, 'name');
-            this.genders = mergeStateNoBlink(this.genders, res.filters.gender, 'name');
+            this.categories = mergeStateNoBlink(this.categories, res.filters.categories, 'id', 'categories');
+            this.brands = mergeStateNoBlink(this.brands, res.filters.brands, 'name', 'brands');
+            this.colors = mergeStateNoBlink(this.colors, res.filters.colors, 'name', 'colors');
+            this.sizes = mergeStateNoBlink(this.sizes, res.filters.sizes, 'name', 'sizes');
+            this.genders = mergeStateNoBlink(this.genders, res.filters.gender, 'name', 'gender');
 
             if (res.filters.discountRanges) {
               this.discounts = res.filters.discountRanges.map((d: any) => {
@@ -497,12 +492,16 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
             }
           }
 
-          this.selectedSuggestion = null;
           this.generateChips();
           this.isLoading = false;
           this.isFetchingMore = false;
           this.cdr.markForCheck();
           this.cdr.detectChanges();
+
+          // Only sync status for the newly fetched chunk (initial load, filters, and infinite scroll)
+          if (isPlatformBrowser(this.platformId) && this.isLoggedIn && newProducts.length > 0) {
+            this.syncProductStatus(newProducts);
+          }
         });
       },
       error: (err) => {
@@ -515,5 +514,48 @@ export class Search implements OnInit, AfterViewInit, OnDestroy {
         });
       }
     });
+  }
+
+  private syncProductStatus(targetProducts: any[]): void {
+    const productIds = Array.from(
+      new Set(
+        targetProducts
+          .map(p => Number(p.productId ?? p.id))
+          .filter(id => !isNaN(id))
+      )
+    );
+
+    if (productIds.length === 0) return;
+
+    this.http.getProductStatus({ productIds }).subscribe({
+      next: (res: any) => {
+        this.zone.run(() => {
+          const statusList = Array.isArray(res) ? res : (res?.data || []);
+          const statusMap = new Map<number, any>(
+            statusList.map((item: any) => [Number(item.productId), item])
+          );
+
+          this.products = this.products.map(p => {
+            const status = statusMap.get(Number(p.productId ?? p.id));
+            return status
+              ? {
+                ...p,
+                isWishlist: !!(status.isWishlist ?? status.wishlist),
+                isCart: !!(status.isCart ?? status.cart)
+              }
+              : p;
+          });
+          this.cdr.markForCheck();
+          this.cdr.detectChanges();
+        });
+      },
+      error: (err) => {
+        console.error('Failed to sync search product status:', err);
+      }
+    });
+  }
+
+  private resetProductStatus(): void {
+    this.products = this.products.map(p => ({ ...p, isWishlist: false, isCart: false }));
   }
 }

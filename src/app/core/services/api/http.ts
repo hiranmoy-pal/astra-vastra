@@ -90,25 +90,14 @@ export class Http {
     return this.home1Cache$;
   }
 
-  getSearchSuggestions(query: string) {
-    const encoded = encodeURIComponent(query.trim());
-    return this.http.get(this.baseUrl + "/api/products/search/suggestions/" + encoded + "/limit/10", { context: new HttpContext().set(SKIP_AUTH, true) });
-  }
-
-  // ================== PUBLIC & PROTECTED APIs =================== //
-
-  getHome2(isLoggedIn: boolean = false): Observable<any> {
-    // Refresh cache if auth state changed (to get updated isWishlist flags)
-    if (this.home2Cache$ && this.lastHome2AuthState === isLoggedIn) {
+  getHome2(): Observable<any> {
+    if (this.home2Cache$) {
       return this.home2Cache$;
     }
-    this.lastHome2AuthState = isLoggedIn;
 
-    const options = isLoggedIn
-      ? {}
-      : { context: new HttpContext().set(SKIP_AUTH, true) };
-
-    this.home2Cache$ = this.http.get(this.baseUrl + '/api/home/page2', options).pipe(
+    this.home2Cache$ = this.http.get(this.baseUrl + '/api/home/page2', {
+      context: new HttpContext().set(SKIP_AUTH, true)
+    }).pipe(
       shareReplay(1),
       catchError(err => {
         this.home2Cache$ = null;
@@ -122,36 +111,32 @@ export class Http {
     this.home2Cache$ = null;
   }
 
-  getProductDetails(productId: any, isLoggedIn: boolean = false) {
-    const options = isLoggedIn
-      ? {}
-      : { context: new HttpContext().set(SKIP_AUTH, true) };
-
-    return this.http.get(this.baseUrl + '/api/products/' + productId + '/details', options);
-  }
-
-  getProductList(catId: any, payload: any, limit: number, offset: number, isLoggedIn: boolean = false) {
-    const options = isLoggedIn
-      ? {}
-      : { context: new HttpContext().set(SKIP_AUTH, true) };
-
+  getProductList(catId: any, payload: any, limit: number, offset: number) {
     return this.http.post(
       this.baseUrl + '/api/products/filter/categoryid/' + catId + '/limit/' + limit + '/offset/' + offset,
       payload,
-      options
+      { context: new HttpContext().set(SKIP_AUTH, true) }
     );
   }
 
-  searchProducts(searchQuery: any, payload: any, limit: number, offset: number, isLoggedIn: boolean = false) {
-    const options = isLoggedIn
-      ? {}
-      : { context: new HttpContext().set(SKIP_AUTH, true) };
+  getProductDetails(productId: any) {
+    return this.http.get(
+      this.baseUrl + '/api/products/' + productId + '/details',
+      { context: new HttpContext().set(SKIP_AUTH, true) }
+    );
+  }
 
+  searchProducts(searchQuery: any, payload: any, limit: number, offset: number) {
     return this.http.post(
       this.baseUrl + '/api/products/search/' + searchQuery + '/limit/' + limit + '/offset/' + offset,
       payload,
-      options
+      { context: new HttpContext().set(SKIP_AUTH, true) }
     );
+  }
+
+  getSearchSuggestions(query: string) {
+    const encoded = encodeURIComponent(query.trim());
+    return this.http.get(this.baseUrl + "/api/products/search/suggestions/" + encoded + "/limit/10", { context: new HttpContext().set(SKIP_AUTH, true) });
   }
 
   // ================== PROTECTED APIs =================== //
@@ -225,6 +210,10 @@ export class Http {
 
   removeWishlistItems(id: any) {
     return this.http.delete(this.baseUrl + '/api/wishlist/remove/' + id);
+  }
+
+  getProductStatus(payload: { productIds: number[] }): Observable<any> {
+    return this.http.post(this.baseUrl + '/api/product/status', payload);
   }
 
 }

@@ -208,7 +208,10 @@ export class Header implements OnInit, OnDestroy {
     return slug ? decodeURIComponent(slug).replace(/-/g, ' ').trim() : '';
   }
 
-  // Normal search (when user does NOT pick autocomplete)
+  private encodeFilterValue(value: string): string {
+    return value ? value.trim().replace(/ /g, '-') : '';
+  }
+
   onSearch() {
     const urlSlug = this.formatSearchForUrl(this.searchQuery);
     if (!urlSlug) return;
@@ -221,15 +224,18 @@ export class Header implements OnInit, OnDestroy {
     }
 
     this.router.navigate(['/search', urlSlug], {
-      state: { suggestion: null }
+      queryParams: {}
     });
   }
 
-  // Autocomplete selection
   selectSuggestion(item: SearchSuggestion, event?: MouseEvent) {
     if (event) event.preventDefault();
 
-    this.searchQuery = item.label;
+    const searchTerm = (item.query || item.label || '').trim();
+    const urlSlug = this.formatSearchForUrl(searchTerm);
+    if (!urlSlug) return;
+
+    this.searchQuery = searchTerm;
     this.showSuggestions = false;
     this.activeSuggestionIndex = -1;
     this.clearMenu();
@@ -238,11 +244,15 @@ export class Header implements OnInit, OnDestroy {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    const urlSlug = this.formatSearchForUrl(item.label);
+    const queryParams: any = {};
+    if (item.gender) queryParams.gender = this.encodeFilterValue(item.gender);
+    if (item.brand) queryParams.brands = this.encodeFilterValue(item.brand);
+    if (item.colour) queryParams.colors = this.encodeFilterValue(item.colour);
+    if (item.maxPrice !== null && item.maxPrice !== undefined) {
+      queryParams.maxPrice = item.maxPrice;
+    }
 
-    this.router.navigate(['/search', urlSlug], {
-      state: { suggestion: item }
-    });
+    this.router.navigate(['/search', urlSlug], { queryParams });
   }
 
   getMenu() {

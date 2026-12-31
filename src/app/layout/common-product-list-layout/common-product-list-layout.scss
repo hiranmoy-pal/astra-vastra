@@ -1501,7 +1501,8 @@
 .pl-skel--title {
     width: 170px;
     height: 24px;
-    position: absolute;
+    position: relative;
+    align-items: center;
     border-radius: 8px;
     background: var(--border) !important;
     -webkit-text-fill-color: initial;

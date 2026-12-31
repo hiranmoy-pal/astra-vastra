@@ -79,6 +79,7 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
   private decodeName(name: string): string { return name ? name.replace(/-/g, ' ') : ''; }
 
   ngOnInit(): void {
+    // 1. Always fetch Category & Product List publicly (Runs on both Server & Browser)
     this.route.params.subscribe((params: any) => {
       this.slug = params.slug;
       this.isLoading = true;
@@ -105,8 +106,7 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
       this.clearLocalFilters();
       this.lastQueryParamsString = JSON.stringify(this.route.snapshot.queryParams);
 
-      // Only fetch immediately if auth is already resolved (SSR or subsequent route changes)
-      if (this.isAuthChecked) {
+      if (this.slug) {
         this.getCategoryId();
       }
       this.cdr.detectChanges();
@@ -122,34 +122,35 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
       }
     });
 
+    // 2. Browser-only: Check auth & sync protected wishlist/cart status
     if (isPlatformBrowser(this.platformId)) {
-      this.checkAuthAndLoadData();
+      this.checkAuthAndLoadStatus();
 
       this.authStateSub = this.http.authStateChange$.subscribe((loggedInStatus) => {
         this.zone.run(() => {
           this.isLoggedIn = loggedInStatus;
-          if (this.categoryId) {
-            this.fetchFilteredProducts();
+          if (this.isLoggedIn) {
+            if (this.products.length > 0) {
+              this.syncProductStatus(this.products);
+            }
+          } else {
+            this.resetProductStatus();
           }
           this.cdr.detectChanges();
         });
       });
-    } else {
-      // SSR: load immediately without auth
-      this.isAuthChecked = true;
-      if (this.slug) {
-        this.getCategoryId();
-      }
     }
   }
 
-  checkAuthAndLoadData() {
+  checkAuthAndLoadStatus() {
     this.storage.get('accessToken').then(token => {
       this.zone.run(() => {
         this.isAuthChecked = true;
         this.isLoggedIn = !!token;
-        if (this.slug) {
-          this.getCategoryId();
+
+        // If products already arrived (e.g., via SSR TransferCache), sync status now
+        if (this.isLoggedIn && this.products.length > 0) {
+          this.syncProductStatus(this.products);
         }
         this.cdr.detectChanges();
       });
@@ -198,7 +199,6 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
   getCategoryId() {
     this.http.getMenu().subscribe({
       next: (res: any) => {
-        // 🔥 FIX: Removed setTimeout. 
         const menuItems = res.data || res;
         let matchedCategory = null;
 
@@ -316,6 +316,8 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
   }
 
   updateUrlWithFilters(payload: any) {
+    if (!isPlatformBrowser(this.platformId)) return;
+
     const queryParams: any = {};
     const routeParams = this.route.snapshot.queryParams;
 
@@ -423,15 +425,12 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
       this.isFetchingMore = true;
     } else {
       this.isLoading = true;
-      if (isPlatformBrowser(this.platformId)) {
-        // this.loadingService.show();
-      }
     }
 
     const payload = this.buildFilterPayload();
     this.updateUrlWithFilters(payload);
 
-    this.http.getProductList(catId, payload, this.limit, this.offset, this.isLoggedIn).subscribe({
+    this.http.getProductList(catId, payload, this.limit, this.offset).subscribe({
       next: (res: any) => {
         this.totalCount = res.metadata?.totalItems || 0;
 
@@ -451,7 +450,9 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
           original: p.price,
           price: p.offerPrice,
           discount: p.discount > 0 ? `(${p.discount}% OFF)` : '',
-          size: p.availableSizes ? p.availableSizes.join(', ') : ''
+          size: p.availableSizes ? p.availableSizes.join(', ') : '',
+          isWishlist: false,
+          isCart: false
         }));
 
         if (isLoadMore) {
@@ -505,21 +506,59 @@ export class ProductList implements OnInit, AfterViewInit, OnDestroy {
         this.generateChips();
         this.isLoading = false;
         this.isFetchingMore = false;
-
-        if (isPlatformBrowser(this.platformId)) {
-          // this.loadingService.hide();
-        }
         this.cdr.detectChanges();
+
+        // Only sync status for the newly fetched chunk (works for initial load, filter change, and infinite scroll)
+        if (isPlatformBrowser(this.platformId) && this.isLoggedIn && newProducts.length > 0) {
+          this.syncProductStatus(newProducts);
+        }
       },
       error: (err) => {
         console.error(err);
         this.isLoading = false;
         this.isFetchingMore = false;
-        if (isPlatformBrowser(this.platformId)) {
-          // this.loadingService.hide();
-        }
         this.cdr.detectChanges();
       }
     });
+  }
+
+  private syncProductStatus(targetProducts: any[]) {
+    const productIds = Array.from(
+      new Set(
+        targetProducts
+          .map(p => Number(p.productId ?? p.id))
+          .filter(id => !isNaN(id))
+      )
+    );
+
+    if (productIds.length === 0) return;
+
+    this.http.getProductStatus({ productIds }).subscribe({
+      next: (res: any) => {
+        const statusList = Array.isArray(res) ? res : (res?.data || []);
+        const statusMap = new Map<number, any>(
+          statusList.map((item: any) => [Number(item.productId), item])
+        );
+
+        this.products = this.products.map(p => {
+          const status = statusMap.get(Number(p.productId ?? p.id));
+          return status
+            ? {
+              ...p,
+              isWishlist: !!(status.isWishlist ?? status.wishlist),
+              isCart: !!(status.isCart ?? status.cart)
+            }
+            : p;
+        });
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Failed to sync product status:', err);
+      }
+    });
+  }
+
+  private resetProductStatus() {
+    this.products = this.products.map(p => ({ ...p, isWishlist: false, isCart: false }));
   }
 }

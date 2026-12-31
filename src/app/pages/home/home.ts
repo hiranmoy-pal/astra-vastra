@@ -87,58 +87,50 @@ export class Home implements OnInit, OnDestroy {
       prevEl: '.banner-prev'
     },
     breakpoints: {
-      0: {
-        slidesPerView: 1,
-        spaceBetween: 12
-      },
-      576: {
-        slidesPerView: 1,
-        spaceBetween: 14
-      },
-      768: {
-        slidesPerView: 1,
-        spaceBetween: 16
-      },
-      1024: {
-        slidesPerView: 1,
-        spaceBetween: 20
-      },
-      1280: {
-        slidesPerView: 1,
-        spaceBetween: 22
-      }
+      0: { slidesPerView: 1, spaceBetween: 12 },
+      576: { slidesPerView: 1, spaceBetween: 14 },
+      768: { slidesPerView: 1, spaceBetween: 16 },
+      1024: { slidesPerView: 1, spaceBetween: 20 },
+      1280: { slidesPerView: 1, spaceBetween: 22 }
     }
   });
-  
+
   constructor() { }
 
   ngOnInit() {
-    // 1. Always fetch Home 1 (Runs on both Server & Browser via Angular TransferCache)
+    // 1. Fetch BOTH Home 1 & Home 2 publicly (Runs on Server & Browser via TransferCache)
     this.getHome1Data();
+    this.getHome2Data();
 
+    // 2. Browser-only: Animations + Protected product status sync
     if (isPlatformBrowser(this.platformId)) {
       this.startTypewriter();
-      this.checkAuthAndLoadData();
+      this.checkAuthAndLoadStatus();
 
       this.authStateSub = this.http.authStateChange$.subscribe((loggedInStatus) => {
         this.zone.run(() => {
           this.isLoggedIn = loggedInStatus;
-          this.getHome2Data(this.isLoggedIn);
+          if (this.isLoggedIn) {
+            this.syncProductStatus();
+          } else {
+            this.resetProductStatus();
+          }
           this.cdr.detectChanges();
         });
       });
-    } else {
-      // 2. SSR: Fetch public Home 2 immediately for instant SEO & first paint
-      this.getHome2Data(false);
     }
   }
 
-  checkAuthAndLoadData() {
+  checkAuthAndLoadStatus() {
     this.storage.get('accessToken').then(token => {
       this.zone.run(() => {
         this.isAuthChecked = true;
         this.isLoggedIn = !!token;
-        this.getHome2Data(this.isLoggedIn);
+
+        // If Home 2 already finished loading (e.g., via SSR TransferCache), sync status now
+        if (this.isLoggedIn && (this.trendingProducts.length > 0 || this.discountedProducts.length > 0)) {
+          this.syncProductStatus();
+        }
         this.cdr.detectChanges();
       });
     });
@@ -176,13 +168,12 @@ export class Home implements OnInit, OnDestroy {
     });
   }
 
-  getHome2Data(isLoggedIn: boolean) {
-    // Only show skeleton if products are not already rendered (prevents SSR hydration flicker)
+  getHome2Data() {
     if (this.trendingProducts.length === 0 && this.discountedProducts.length === 0) {
       this.isHome2Loading = true;
     }
 
-    this.http.getHome2(isLoggedIn).subscribe({
+    this.http.getHome2().subscribe({
       next: (res: any) => {
         if (res.status && res.data) {
           const mapProduct = (p: any) => ({
@@ -190,14 +181,22 @@ export class Home implements OnInit, OnDestroy {
             original: p.price,
             price: p.offerPrice,
             discount: p.discount > 0 ? `(${p.discount}% OFF)` : '',
-            size: p.availableSizes ? p.availableSizes.join(', ') : ''
+            size: p.availableSizes ? p.availableSizes.join(', ') : '',
+            isWishlist: false,
+            isCart: false
           });
 
           this.trendingProducts = (res.data.trendingProducts || []).map(mapProduct);
           this.discountedProducts = (res.data.discountedProducts || []).map(mapProduct);
         }
+
         this.isHome2Loading = false;
         this.cdr.detectChanges();
+
+        // If auth check already finished and user is logged in, fetch wishlist/cart status
+        if (isPlatformBrowser(this.platformId) && this.isLoggedIn) {
+          this.syncProductStatus();
+        }
       },
       error: (err) => {
         console.error('Failed to load Home 2 data:', err);
@@ -205,6 +204,51 @@ export class Home implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       }
     });
+  }
+
+  syncProductStatus() {
+    const allProducts = [...this.trendingProducts, ...this.discountedProducts];
+    const productIds = Array.from(
+      new Set(
+        allProducts
+          .map(p => Number(p.productId ?? p.id))
+          .filter(id => !isNaN(id))
+      )
+    );
+
+    if (productIds.length === 0) return;
+
+    this.http.getProductStatus({ productIds }).subscribe({
+      next: (res: any) => {
+        const statusList = Array.isArray(res) ? res : (res?.data || []);
+        const statusMap = new Map<number, any>(
+          statusList.map((item: any) => [Number(item.productId), item])
+        );
+
+        const applyStatus = (p: any) => {
+          const status = statusMap.get(Number(p.productId ?? p.id));
+          return status
+            ? {
+              ...p,
+              isWishlist: !!(status.isWishlist ?? status.wishlist),
+              isCart: !!(status.isCart ?? status.cart)
+            }
+            : p;
+        };
+
+        this.trendingProducts = this.trendingProducts.map(applyStatus);
+        this.discountedProducts = this.discountedProducts.map(applyStatus);
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Failed to sync product status:', err);
+      }
+    });
+  }
+
+  private resetProductStatus() {
+    this.trendingProducts = this.trendingProducts.map(p => ({ ...p, isWishlist: false, isCart: false }));
+    this.discountedProducts = this.discountedProducts.map(p => ({ ...p, isWishlist: false, isCart: false }));
   }
 
   private initBannerSwiper() {

@@ -1,4 +1,4 @@
-import { AfterViewInit, ChangeDetectorRef, Component, CUSTOM_ELEMENTS_SCHEMA, ElementRef, inject, OnInit, PLATFORM_ID, signal, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectorRef, Component, CUSTOM_ELEMENTS_SCHEMA, ElementRef, inject, NgZone, OnDestroy, OnInit, PLATFORM_ID, signal, ViewChild } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink, RouterModule } from '@angular/router';
 import { ReactiveFormsModule } from '@angular/forms';
@@ -47,6 +47,7 @@ export interface IProductDetails {
   productDetails: IDetailedInfo;
   customerReview: ICustomerReview[];
   isWishlist?: boolean;
+  isCart?: boolean;
 }
 
 @Component({
@@ -60,7 +61,7 @@ export interface IProductDetails {
   templateUrl: './product-details.html',
   styleUrl: './product-details.scss',
 })
-export class ProductDetails implements OnInit, AfterViewInit {
+export class ProductDetails implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('mainSwiper') mainSwiper!: ElementRef;
   @ViewChild('thumbSwiper') thumbSwiper!: ElementRef;
 
@@ -73,7 +74,6 @@ export class ProductDetails implements OnInit, AfterViewInit {
   isAuthChecked: boolean = false;
   isLoggedIn: boolean = false;
   isAddedToCart = signal<boolean>(false);
-
   isWishlisted = signal<boolean>(false);
 
   isViewerOpen = signal<boolean>(false);
@@ -81,7 +81,7 @@ export class ProductDetails implements OnInit, AfterViewInit {
   viewerInitialIndex = signal<number>(0);
   viewerTitle = signal<string>('');
 
-  products: any = [];
+  products: any[] = [];
 
   private authStateSub!: Subscription;
   private http = inject(Http);
@@ -93,6 +93,7 @@ export class ProductDetails implements OnInit, AfterViewInit {
   private platformId = inject(PLATFORM_ID);
   private storage = inject(Storage);
   private alertService = inject(Alert);
+  private zone = inject(NgZone);
 
   mainSwiperConfig = signal({
     slidesPerView: 1,
@@ -112,33 +113,34 @@ export class ProductDetails implements OnInit, AfterViewInit {
   });
 
   ngOnInit() {
+    // 1. Always fetch Product Details publicly (Runs on both Server & Browser via TransferCache)
     this.route.params.subscribe((params: any) => {
       this.productId = params.productId;
+      this.selectedSize.set('');
+      this.activeIndex.set(0);
       this.isAddedToCart.set(false);
       this.isWishlisted.set(false);
 
-      if (this.isAuthChecked) {
+      if (this.productId) {
         this.getProductDetails(this.productId);
       }
     });
 
+    // 2. Browser-only: Check auth & sync protected wishlist/cart status
     if (isPlatformBrowser(this.platformId)) {
-      this.checkAuthAndLoadData();
+      this.checkAuthAndLoadStatus();
 
       this.authStateSub = this.http.authStateChange$.subscribe((loggedInStatus) => {
-        setTimeout(() => {
+        this.zone.run(() => {
           this.isLoggedIn = loggedInStatus;
-          if (this.productId) {
-            this.getProductDetails(this.productId);
+          if (this.isLoggedIn && this.productId) {
+            this.syncProductStatus();
+          } else {
+            this.resetProductStatus();
           }
           this.cdr.detectChanges();
-        }, 0);
+        });
       });
-    } else {
-      this.isAuthChecked = true;
-      if (this.productId) {
-        this.getProductDetails(this.productId);
-      }
     }
   }
 
@@ -146,35 +148,37 @@ export class ProductDetails implements OnInit, AfterViewInit {
     if (this.authStateSub) this.authStateSub.unsubscribe();
   }
 
-  checkAuthAndLoadData() {
+  checkAuthAndLoadStatus() {
     this.storage.get('accessToken').then(token => {
-      setTimeout(() => {
+      this.zone.run(() => {
         this.isAuthChecked = true;
         this.isLoggedIn = !!token;
-        if (this.productId) {
-          this.getProductDetails(this.productId);
+
+        // If product details already loaded (e.g., via SSR TransferCache), sync status now
+        if (this.isLoggedIn && this.productId && this.productDetails) {
+          this.syncProductStatus();
         }
         this.cdr.detectChanges();
-      }, 0);
+      });
     });
   }
 
   getProductDetails(productId: any, silent: boolean = false) {
-    const showLoader = !silent && !this.productDetails;
+    const showLoader = !silent && !this.productDetails && isPlatformBrowser(this.platformId);
     if (showLoader) {
       this.loadingService.show();
     }
 
-    this.http.getProductDetails(productId, this.isLoggedIn).subscribe({
+    this.http.getProductDetails(productId).subscribe({
       next: (res: any) => {
         const data = res.data || res;
         if (data && Object.keys(data).length > 0) {
-          const isFirstRender = !this.productDetails;
           this.productDetails = data;
-          this.isWishlisted.set(!!data.isWishlist);
+          this.initializeSwipers();
 
-          if (isFirstRender) {
-            this.initializeSwipers();
+          // If auth check already finished and user is logged in, fetch wishlist & cart status
+          if (isPlatformBrowser(this.platformId) && this.isLoggedIn) {
+            this.syncProductStatus();
           }
         } else if (!silent) {
           this.toastService.show(res.message || 'Product details not found', 'error');
@@ -194,6 +198,75 @@ export class ProductDetails implements OnInit, AfterViewInit {
         this.cdr.detectChanges();
       }
     });
+  }
+
+  private syncProductStatus() {
+    const currentId = Number(this.productId);
+    if (isNaN(currentId)) return;
+
+    // Include related/similar product IDs if loaded so everything syncs in 1 call
+    const relatedIds = (this.products || [])
+      .map(p => Number(p.productId ?? p.id))
+      .filter(id => !isNaN(id));
+
+    const productIds = Array.from(new Set([currentId, ...relatedIds]));
+
+    this.http.getProductStatus({ productIds }).subscribe({
+      next: (res: any) => {
+        const statusList = Array.isArray(res) ? res : (res?.data || []);
+        const statusMap = new Map<number, any>(
+          statusList.map((item: any) => [Number(item.productId), item])
+        );
+
+        const mainStatus = statusMap.get(currentId);
+        if (mainStatus) {
+          const isWishlist = !!(mainStatus.isWishlist ?? mainStatus.wishlist);
+          const isCart = !!(mainStatus.isCart ?? mainStatus.cart);
+
+          this.isWishlisted.set(isWishlist);
+          this.isAddedToCart.set(isCart);
+
+          if (this.productDetails) {
+            this.productDetails = {
+              ...this.productDetails,
+              isWishlist,
+              isCart
+            };
+          }
+        }
+
+        if (this.products.length > 0) {
+          this.products = this.products.map(p => {
+            const status = statusMap.get(Number(p.productId ?? p.id));
+            return status
+              ? {
+                ...p,
+                isWishlist: !!(status.isWishlist ?? status.wishlist),
+                isCart: !!(status.isCart ?? status.cart)
+              }
+              : p;
+          });
+        }
+
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        console.error('Failed to sync product status:', err);
+      }
+    });
+  }
+
+  private resetProductStatus() {
+    this.isWishlisted.set(false);
+    this.isAddedToCart.set(false);
+
+    if (this.productDetails) {
+      this.productDetails = { ...this.productDetails, isWishlist: false, isCart: false };
+    }
+
+    if (this.products.length > 0) {
+      this.products = this.products.map(p => ({ ...p, isWishlist: false, isCart: false }));
+    }
   }
 
   ngAfterViewInit() {
@@ -265,7 +338,6 @@ export class ProductDetails implements OnInit, AfterViewInit {
     this.activeAccordion.update(val => val === section ? '' : section);
   }
 
-
   async addToBag() {
     if (!this.isLoggedIn) {
       const isConfirmed = await this.alertService.show({
@@ -335,14 +407,12 @@ export class ProductDetails implements OnInit, AfterViewInit {
     }
 
     if (!this.isWishlisted()) {
-      // Add to Wishlist
       this.loadingService.show();
       this.http.addToWishlist({ productId: [Number(this.productId)] }).subscribe({
         next: (res: any) => {
           this.loadingService.hide();
           if (res.status) {
             this.isWishlisted.set(true);
-            // this.toastService.show(res.message || 'Added to wishlist', 'success');
           } else {
             this.toastService.show(res.message || 'Failed to add to wishlist', 'error');
           }
@@ -389,5 +459,4 @@ export class ProductDetails implements OnInit, AfterViewInit {
   closeImageViewer() {
     this.isViewerOpen.set(false);
   }
-
 }
